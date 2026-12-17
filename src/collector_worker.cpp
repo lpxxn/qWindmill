@@ -28,7 +28,7 @@ bool CollectorWorker::sleepCancelable(int milliseconds)
 
 std::optional<QVector<quint16>> CollectorWorker::readBlock(const QueryBlock &block, QString *error)
 {
-    const QByteArray request = makeReadRequest(block.start, block.quantity);
+    const QByteArray request = makeReadRequest(block.start, block.quantity, block.unitId);
     if (request.isEmpty()) {
         *error = QStringLiteral("无效的寄存器读取数量：%1。").arg(block.quantity);
         return std::nullopt;
@@ -107,7 +107,7 @@ std::optional<QVector<quint16>> CollectorWorker::readBlock(const QueryBlock &blo
     if (!data)
         return std::nullopt;
     QVector<quint16> registers;
-    if (!parseResponse(block.quantity, *header, *data, &registers, error))
+    if (!parseResponse(block.quantity, *header, *data, &registers, error, block.unitId))
         return std::nullopt;
     return registers;
 }
@@ -117,7 +117,7 @@ void CollectorWorker::run()
     QHash<int, DeviceReading> collected;
     for (int blockNumber = 0; blockNumber < plan_.blocks.size(); ++blockNumber) {
         const QueryBlock block = plan_.blocks.at(blockNumber);
-        const QByteArray request = makeReadRequest(block.start, block.quantity);
+        const QByteArray request = makeReadRequest(block.start, block.quantity, block.unitId);
         QString lastError;
         std::optional<QVector<quint16>> registers;
         for (int attempt = 1; attempt <= config_.retries + 1; ++attempt) {
@@ -126,8 +126,9 @@ void CollectorWorker::run()
                 emit finished();
                 return;
             }
-            emit logLine(QStringLiteral("TCP 服务地址：%1:%2，批次起点：0x%3，数量：%4，尝试：%5/%6")
+            emit logLine(QStringLiteral("TCP 服务地址：%1:%2，单元：%3，批次起点：0x%4，数量：%5，尝试：%6/%7")
                              .arg(config_.host).arg(config_.port)
+                             .arg(block.unitId, 2, 10, QChar('0'))
                              .arg(block.start, 4, 16, QChar('0'))
                              .arg(block.quantity).arg(attempt).arg(config_.retries + 1));
             emit logLine(QStringLiteral("请求地址：%1").arg(QString::fromLatin1(request.toHex().toUpper())));

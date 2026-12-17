@@ -3,7 +3,8 @@
 const QList<DeviceDefinition> &deviceDefinitions()
 {
     // 与 Go 的 apps/windmill/internal/collector/devices.go 保持相同顺序。
-    // 名称可以变化，但 index、address 和 startAddress 的协议映射不能排序。
+    // 同一单元内 index 和 startAddress 的协议映射不能排序。
+    // 未写出的 unitId 默认为 1。不同单元的寄存器地址各自从 0 开始。
     static const QList<DeviceDefinition> devices{
         {1, 1, QStringLiteral("(AA30)[低压进线] 403-2"), 0},
         {2, 2, QStringLiteral("(AA30-1)[出线柜] 437"), 49},
@@ -44,6 +45,10 @@ const QList<DeviceDefinition> &deviceDefinitions()
         {37, 37, QStringLiteral("(AA9)[出线柜] 436-3"), 1764},
         {38, 38, QStringLiteral("(AA9)[出线柜] 436-4"), 1813},
         {39, 39, QStringLiteral("(AA9)[出线柜] 436-5"), 1862},
+        {1, 40, QStringLiteral("单元02 8-1电表 地址0000"), 0, 2},
+        {2, 41, QStringLiteral("单元02 8-2电表 地址0031"), 49, 2},
+        {3, 42, QStringLiteral("单元02 8-2-4BW1 地址0062"), 98, 2},
+        {4, 43, QStringLiteral("单元02 8-2-5BW3 地址0093"), 147, 2},
     };
     return devices;
 }
@@ -57,10 +62,10 @@ std::optional<DeviceDefinition> deviceByAddress(int address)
     return std::nullopt;
 }
 
-std::optional<DeviceDefinition> deviceByStartAddress(quint16 startAddress)
+std::optional<DeviceDefinition> deviceByStartAddress(quint8 unitId, quint16 startAddress)
 {
     for (const auto &device : deviceDefinitions()) {
-        if (device.startAddress == startAddress)
+        if (device.unitId == unitId && device.startAddress == startAddress)
             return device;
     }
     return std::nullopt;

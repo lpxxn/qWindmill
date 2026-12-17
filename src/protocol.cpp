@@ -98,7 +98,7 @@ DeviceReading decodeDevice(const DeviceDefinition &definition, const QVector<qui
 }
 } // namespace
 
-QByteArray makeReadRequest(quint16 start, quint16 quantity)
+QByteArray makeReadRequest(quint16 start, quint16 quantity, quint8 unitId)
 {
     if (quantity == 0 || quantity > 126)
         return {}; // 1 字节帧长度为 3+2*N，N 最大只能是 126。
@@ -106,7 +106,7 @@ QByteArray makeReadRequest(quint16 start, quint16 quantity)
     request[0] = char(0x12); request[1] = char(0x34); request[2] = char(0x56);
     request[3] = char(0x78); request[4] = char(0x90);
     request[5] = char(0x06); // 请求中此字段恒为后续 6 字节的长度。
-    request[6] = char(0x01); // 现场单元号。
+    request[6] = char(unitId);
     request[7] = char(0x03); // 读保持寄存器功能码。
     qToBigEndian(start, reinterpret_cast<uchar *>(request.data() + 8));
     qToBigEndian(quantity, reinterpret_cast<uchar *>(request.data() + 10));
@@ -114,7 +114,7 @@ QByteArray makeReadRequest(quint16 start, quint16 quantity)
 }
 
 bool parseResponse(quint16 quantity, const QByteArray &header, const QByteArray &data,
-                   QVector<quint16> *registers, QString *error)
+                   QVector<quint16> *registers, QString *error, quint8 unitId)
 {
     auto fail = [error](const QString &message) {
         if (error)
@@ -125,8 +125,9 @@ bool parseResponse(quint16 quantity, const QByteArray &header, const QByteArray 
         return fail(QStringLiteral("响应头长度不是 9 字节。"));
     if (header.left(5) != QByteArray::fromHex("1234567890"))
         return fail(QStringLiteral("响应帧前缀不匹配。"));
-    if (byteAt(header, 6) != 1)
-        return fail(QStringLiteral("响应单元号不是 01。"));
+    if (byteAt(header, 6) != unitId)
+        return fail(QStringLiteral("响应单元号不是 %1。")
+                        .arg(unitId, 2, 16, QChar('0')).toUpper());
     if (byteAt(header, 7) & 0x80)
         return fail(QStringLiteral("设备异常响应：功能码 0x%1，异常码 0x%2。")
                     .arg(byteAt(header, 7), 2, 16, QChar('0'))
@@ -161,10 +162,11 @@ QList<DeviceReading> decodeBlock(const QueryBlock &block, const QVector<quint16>
     QList<DeviceReading> readings;
     for (int offset = 0; offset < registers.size(); offset += registersPerDevice) {
         const auto start = quint16(block.start + offset);
-        const auto definition = deviceByStartAddress(start);
+        const auto definition = deviceByStartAddress(block.unitId, start);
         if (!definition) {
             if (error)
-                *error = QStringLiteral("起始寄存器 0x%1 没有对应设备。")
+                *error = QStringLiteral("单元 %1 起始寄存器 0x%2 没有对应设备。")
+                             .arg(block.unitId, 2, 16, QChar('0'))
                              .arg(start, 4, 16, QChar('0'));
             return {};
         }

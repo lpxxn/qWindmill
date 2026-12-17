@@ -130,7 +130,8 @@ void MainWindow::showReadings(const QList<DeviceReading> &readings)
         auto *deviceItem = new QTreeWidgetItem(ui->resultsTree);
         deviceItem->setText(0, QString::number(reading.device.address));
         deviceItem->setText(1, reading.device.name);
-        deviceItem->setText(2, QStringLiteral("起点 0x%1")
+        deviceItem->setText(2, QStringLiteral("单元 %1 起点 0x%2")
+                                   .arg(reading.device.unitId, 2, 10, QChar('0'))
                                    .arg(reading.device.startAddress, 4, 16, QChar('0')));
         deviceItem->setText(3, reading.collectedAt.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")));
         for (const auto &measurement : reading.measurements) {

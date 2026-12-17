@@ -6,4 +6,4 @@
 
 const QList<DeviceDefinition> &deviceDefinitions();
 std::optional<DeviceDefinition> deviceByAddress(int address);
-std::optional<DeviceDefinition> deviceByStartAddress(quint16 startAddress);
+std::optional<DeviceDefinition> deviceByStartAddress(quint8 unitId, quint16 startAddress);

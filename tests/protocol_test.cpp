@@ -18,17 +18,32 @@ private slots:
     void decodesCompleteMeasurements();
     void rejectsInvalidResponse();
     void workerReadsOneSelectedDeviceFromPair();
+    void workerReadsUnitTwoDevice();
 };
 
 void ProtocolTest::deviceCatalogMatchesGo()
 {
     const auto &devices = deviceDefinitions();
-    QCOMPARE(devices.size(), 39);
-    for (int i = 0; i < devices.size(); ++i) {
-        QCOMPARE(devices.at(i).index, i + 1);
-        QCOMPARE(devices.at(i).address, i + 1);
-        QCOMPARE(devices.at(i).startAddress, quint16(i * 49));
+    QCOMPARE(devices.size(), 43);
+    int unit1 = 0;
+    int unit2 = 0;
+    for (const auto &device : devices) {
+        if (device.unitId == 1) {
+            ++unit1;
+            QCOMPARE(device.index, unit1);
+            QCOMPARE(device.address, unit1);
+            QCOMPARE(device.startAddress, quint16((unit1 - 1) * 49));
+        } else if (device.unitId == 2) {
+            ++unit2;
+            QCOMPARE(device.index, unit2);
+            QCOMPARE(device.address, 39 + unit2);
+            QCOMPARE(device.startAddress, quint16((unit2 - 1) * 49));
+        } else {
+            QFAIL("unexpected unit");
+        }
     }
+    QCOMPARE(unit1, 39);
+    QCOMPARE(unit2, 4);
 }
 
 void ProtocolTest::plansOnlyRequiredBatches()
@@ -44,8 +59,17 @@ void ProtocolTest::plansOnlyRequiredBatches()
     QCOMPARE(plan->blocks.at(1).quantity, quint16(98));
     QCOMPARE(plan->blocks.at(2).start, quint16(1862));
     QCOMPARE(plan->blocks.at(2).quantity, quint16(49));
-    QVERIFY(!makeQueryPlan(QStringLiteral("1 40"), &error));
-    QVERIFY(error.contains(QStringLiteral("40")));
+    QCOMPARE(plan->blocks.at(0).unitId, quint8(1));
+    QCOMPARE(plan->blocks.at(2).unitId, quint8(1));
+    QVERIFY(!makeQueryPlan(QStringLiteral("1 99"), &error));
+    QVERIFY(error.contains(QStringLiteral("99")));
+
+    const auto unit2 = makeQueryPlan(QStringLiteral("40"), &error);
+    QVERIFY2(unit2.has_value(), qPrintable(error));
+    QCOMPARE(unit2->blocks.size(), 1);
+    QCOMPARE(unit2->blocks.at(0).unitId, quint8(2));
+    QCOMPARE(unit2->blocks.at(0).start, quint16(0));
+    QCOMPARE(unit2->blocks.at(0).quantity, quint16(98));
 }
 
 void ProtocolTest::buildsExactRequests()
@@ -54,6 +78,8 @@ void ProtocolTest::buildsExactRequests()
     QCOMPARE(makeReadRequest(98, 98).toHex().toUpper(), QByteArray("123456789006010300620062"));
     QCOMPARE(makeReadRequest(196, 98).toHex().toUpper(), QByteArray("123456789006010300C40062"));
     QCOMPARE(makeReadRequest(1862, 49).toHex().toUpper(), QByteArray("123456789006010307460031"));
+    QCOMPARE(makeReadRequest(0, 98, 2).toHex().toUpper(), QByteArray("123456789006020300000062"));
+    QCOMPARE(makeReadRequest(98, 98, 2).toHex().toUpper(), QByteArray("123456789006020300620062"));
 }
 
 void ProtocolTest::decodesCompleteMeasurements()
@@ -81,6 +107,12 @@ void ProtocolTest::decodesCompleteMeasurements()
     QCOMPARE(readings.at(0).measurements.at(26).value.toInt(), 1);
     QCOMPARE(readings.at(0).measurements.at(29).value.toDouble(), -1.0);
     QCOMPARE(readings.at(1).measurements.at(0).value.toDouble(), 227.0);
+
+    const auto unit2Readings = decodeBlock({0, 98, 2}, registers, QDateTime::currentDateTime(), &error);
+    QVERIFY2(!unit2Readings.isEmpty(), qPrintable(error));
+    QCOMPARE(unit2Readings.at(0).device.address, 40);
+    QCOMPARE(unit2Readings.at(0).device.unitId, quint8(2));
+    QCOMPARE(unit2Readings.at(1).device.address, 41);
 }
 
 void ProtocolTest::rejectsInvalidResponse()
@@ -146,6 +178,61 @@ void ProtocolTest::workerReadsOneSelectedDeviceFromPair()
     QCOMPARE(readings.size(), 1);
     QCOMPARE(readings.first().device.address, 1);
     QCOMPARE(readings.first().measurements.first().value.toDouble(), 226.0);
+}
+
+void ProtocolTest::workerReadsUnitTwoDevice()
+{
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    QByteArray receivedRequest;
+    connect(&server, &QTcpServer::newConnection, this, [&] {
+        auto *socket = server.nextPendingConnection();
+        connect(socket, &QTcpSocket::readyRead, this, [socket, &receivedRequest] {
+            receivedRequest += socket->readAll();
+            if (receivedRequest.size() != 12)
+                return;
+            QByteArray response = QByteArray::fromHex("1234567890C70203C4") + QByteArray(196, '\0');
+            qToBigEndian(quint16(2310), reinterpret_cast<uchar *>(response.data() + 9));
+            socket->write(response);
+            socket->flush();
+        });
+    });
+
+    QString error;
+    const auto plan = makeQueryPlan(QStringLiteral("40"), &error);
+    QVERIFY2(plan.has_value(), qPrintable(error));
+    CollectorConfig config;
+    config.host = QStringLiteral("127.0.0.1");
+    config.port = server.serverPort();
+    config.timeoutMs = 1000;
+    config.retries = 0;
+    config.requestGapMs = 0;
+
+    qRegisterMetaType<QList<DeviceReading>>("QList<DeviceReading>");
+    QThread thread;
+    auto *worker = new CollectorWorker(config, *plan);
+    worker->moveToThread(&thread);
+    QSignalSpy results(worker, &CollectorWorker::resultReady);
+    QSignalSpy failures(worker, &CollectorWorker::failed);
+    QSignalSpy finished(worker, &CollectorWorker::finished);
+    connect(&thread, &QThread::started, worker, &CollectorWorker::run);
+    connect(worker, &CollectorWorker::finished, &thread, &QThread::quit, Qt::DirectConnection);
+    connect(worker, &CollectorWorker::finished, worker, &QObject::deleteLater);
+    thread.start();
+    const bool completed = finished.wait(5000);
+    worker = nullptr;
+    thread.quit();
+    QVERIFY(thread.wait(5000));
+
+    QVERIFY(completed);
+    QCOMPARE(receivedRequest.toHex().toUpper(), QByteArray("123456789006020300000062"));
+    QCOMPARE(failures.size(), 0);
+    QCOMPARE(results.size(), 1);
+    const auto readings = qvariant_cast<QList<DeviceReading>>(results.first().first());
+    QCOMPARE(readings.size(), 1);
+    QCOMPARE(readings.first().device.address, 40);
+    QCOMPARE(readings.first().device.unitId, quint8(2));
+    QCOMPARE(readings.first().measurements.first().value.toDouble(), 231.0);
 }
 
 QTEST_GUILESS_MAIN(ProtocolTest)
